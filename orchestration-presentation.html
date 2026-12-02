@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Оркестрация — нейронка-босс и её помощники</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --black: #000;
+    --white: #fff;
+    --gray: #888;
+  }
+
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    font-family: "Inter", "Segoe UI", Arial, sans-serif;
+    background: var(--white);
+    color: var(--black);
+  }
+
+  .slide {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 6vw 8vw;
+    background: var(--white);
+    color: var(--black);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(5vw);
+    transition:
+      opacity .55s cubic-bezier(.4, 0, .2, 1),
+      transform .55s cubic-bezier(.22, .61, .36, 1),
+      visibility 0s linear .55s;
+    will-change: opacity, transform;
+  }
+  .slide.active {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateX(0);
+    transition:
+      opacity .55s cubic-bezier(.4, 0, .2, 1) .12s,
+      transform .6s cubic-bezier(.22, .61, .36, 1) .12s,
+      visibility 0s linear 0s;
+  }
+  .slide.invert {
+    background: var(--black);
+    color: var(--white);
+  }
+  /* стартовые позиции для входа/выхода слайдов */
+  .slide.from-left { transform: translateX(-5vw); }
+  .slide.no-anim { transition: none !important; }
+
+  /* Появление контента каскадом */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(30px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .slide.active .anim {
+    animation: fadeUp .7s cubic-bezier(.22, .61, .36, 1) both;
+  }
+
+  h1 {
+    font-size: 6.5vw;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: -0.02em;
+    line-height: 0.95;
+  }
+  h2 {
+    font-size: 4.2vw;
+    font-weight: 900;
+    text-transform: uppercase;
+    line-height: 1;
+    margin-bottom: 4vh;
+  }
+  .subtitle {
+    font-size: 2vw;
+    font-weight: 400;
+    margin-top: 3vh;
+    max-width: 60ch;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5vw;
+    margin-top: 4vh;
+  }
+  .chip {
+    border: 2px solid currentColor;
+    border-radius: 100px;
+    padding: 1.4vh 2vw;
+    font-size: 1.6vw;
+    white-space: nowrap;
+    transition: background .25s ease, color .25s ease, transform .25s ease;
+  }
+  .chip:hover { transform: translateY(-4px); }
+  .chip.solid {
+    background: currentColor;
+  }
+  .chip.solid span {
+    color: var(--white);
+  }
+  .invert .chip.solid span { color: var(--black); }
+
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: 2.2vh;
+    margin-top: 4vh;
+  }
+  .row {
+    display: flex;
+    align-items: baseline;
+    gap: 2vw;
+    font-size: 1.9vw;
+  }
+  .row .what {
+    font-weight: 800;
+    min-width: 16vw;
+  }
+  .row .arrow { color: var(--gray); }
+  .row .why { font-weight: 400; }
+
+  .big-text {
+    font-size: 2.2vw;
+    line-height: 1.5;
+    max-width: 55ch;
+    margin-top: 3vh;
+  }
+
+  .accent {
+    font-size: 3.4vw;
+    font-weight: 900;
+    text-transform: uppercase;
+    line-height: 1.2;
+    margin-top: 4vh;
+  }
+
+  .footer {
+    position: absolute;
+    bottom: 4vh;
+    left: 8vw;
+    font-size: 1vw;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--gray);
+  }
+
+  .nav {
+    position: fixed;
+    bottom: 3.5vh;
+    right: 4vw;
+    display: flex;
+    align-items: center;
+    gap: 1.5vw;
+    z-index: 10;
+  }
+  .nav button {
+    background: none;
+    border: 2px solid var(--black);
+    border-radius: 100px;
+    width: 3.2vw;
+    height: 3.2vw;
+    min-width: 40px;
+    min-height: 40px;
+    font-size: 1.2vw;
+    cursor: pointer;
+    color: var(--black);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background .25s ease, color .25s ease, transform .25s ease;
+  }
+  .nav button:hover { background: var(--black); color: var(--white); transform: scale(1.1); }
+  .nav button:active { transform: scale(0.95); }
+  .counter { font-size: 1.1vw; font-variant-numeric: tabular-nums; }
+
+  /* Плавный прогресс-бар сверху */
+  .progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 4px;
+    background: var(--black);
+    width: 0;
+    transition: width .55s cubic-bezier(.22, .61, .36, 1);
+    z-index: 20;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .slide, .slide.active, .slide.active .anim, .progress { transition: none; animation: none; }
+  }
+
+  /* ---------- печать в PDF: все слайды подряд, по одному на страницу ---------- */
+  @media print {
+    @page { size: 1280px 720px; margin: 0; }
+    html, body { width: 1280px; height: auto; overflow: visible; }
+    .slide {
+      position: relative;
+      inset: auto;
+      width: 1280px;
+      height: 720px;
+      padding: 5vw 7vw;
+      opacity: 1 !important;
+      visibility: visible !important;
+      pointer-events: auto;
+      transform: none !important;
+      page-break-after: always;
+    }
+    .slide.active .anim { animation: none !important; }
+    .nav, .progress { display: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="progress" id="progress"></div>
+
+<!-- 1. Титул -->
+<section class="slide invert active">
+  <h1 class="anim">Оркестрация<br>в OpenCode</h1>
+  <div class="subtitle anim">Нейронка-босс и её помощники: как одна нейронка превращается в целую команду</div>
+  <div class="chips anim">
+    <div class="chip">Босс</div>
+    <div class="chip">Помощники</div>
+    <div class="chip">Отчёты</div>
+  </div>
+  <div class="footer anim">OpenCode · уровень 1 · простыми словами</div>
+</section>
+
+<!-- 2. Зачем нужна команда -->
+<section class="slide">
+  <h2 class="anim">Один агент — один работник</h2>
+  <div class="big-text anim">
+    Без команды агент делает всё сам: ищет, пишет, проверяет, переделывает — по очереди.
+    Большая задача превращается в длинную очередь, а сам работник тонет в деталях.
+  </div>
+  <div class="list anim">
+    <div class="row"><span class="what">Очередь</span><span class="arrow">→</span><span class="why">задачи делаются по одной, всё медленнее</span></div>
+    <div class="row"><span class="what">Перегруз</span><span class="arrow">→</span><span class="why">к концу задачи агент уже «забывает» её начало</span></div>
+    <div class="row"><span class="what">Один взгляд</span><span class="arrow">→</span><span class="why">свои ошибки он перестаёт замечать</span></div>
+  </div>
+  <div class="accent anim">Одна пара рук — это мало</div>
+  <div class="footer anim">Проблема</div>
+</section>
+
+<!-- 3. Что такое оркестрация -->
+<section class="slide invert">
+  <h2 class="anim">Оркестрация — это команда</h2>
+  <div class="list anim">
+    <div class="row"><span class="what">Босс</span><span class="arrow">→</span><span class="why">главный агент: слушает вас, делит задачу, проверяет итог</span></div>
+    <div class="row"><span class="what">Помощники</span><span class="arrow">→</span><span class="why">субагенты: каждый делает свой кусок работы</span></div>
+    <div class="row"><span class="what">Комнаты</span><span class="arrow">→</span><span class="why">у каждого свой чистый стол, они не мешают друг другу</span></div>
+    <div class="row"><span class="what">Отчёт</span><span class="arrow">→</span><span class="why">помощник приносит только результат, без лишних слов</span></div>
+  </div>
+  <div class="accent anim">Босс думает — руки делают</div>
+  <div class="footer anim">Суть</div>
+</section>
+
+<!-- 4. Три суперсилы -->
+<section class="slide">
+  <h2 class="anim">Три суперсилы команды</h2>
+  <div class="list anim">
+    <div class="row"><span class="what">Параллельно</span><span class="arrow">→</span><span class="why">десять задач сразу, а не по очереди</span></div>
+    <div class="row"><span class="what">Свежий взгляд</span><span class="arrow">→</span><span class="why">каждый помощник начинает с чистого листа и ничего не пропускает</span></div>
+    <div class="row"><span class="what">Безопасно</span><span class="arrow">→</span><span class="why">каждый работает со своей копией проекта и ничего не портит</span></div>
+  </div>
+  <div class="accent anim">Быстрее, точнее, без поломок</div>
+  <div class="footer anim">Зачем</div>
+</section>
+
+<!-- 5. Помощники бывают разные -->
+<section class="slide invert">
+  <h2 class="anim">Помощники бывают разные</h2>
+  <div class="list anim">
+    <div class="row"><span class="what">Разведчик</span><span class="arrow">→</span><span class="why">быстро осматривает проект и отвечает, где что лежит</span></div>
+    <div class="row"><span class="what">Рабочий</span><span class="arrow">→</span><span class="why">выполняет задание из многих шагов от начала до конца</span></div>
+  </div>
+  <div class="big-text anim">
+    Босс сам решает, кого позвать. Вам выбирать не нужно — просто опишите, что хотите получить.
+  </div>
+  <div class="accent anim">Вы — заказчик, босс — прораб</div>
+  <div class="footer anim">Роли</div>
+</section>
+
+<!-- 6. Как это выглядит для вас -->
+<section class="slide">
+  <h2 class="anim">Как это выглядит для вас</h2>
+  <div class="list anim">
+    <div class="row"><span class="what">Шаг 1</span><span class="arrow">→</span><span class="why">вы пишете обычным языком, что нужно сделать</span></div>
+    <div class="row"><span class="what">Шаг 2</span><span class="arrow">→</span><span class="why">босс сам решает позвать помощников</span></div>
+    <div class="row"><span class="what">Шаг 3</span><span class="arrow">→</span><span class="why">помощники работают в фоне, в чате видно, что они заняты</span></div>
+    <div class="row"><span class="what">Шаг 4</span><span class="arrow">→</span><span class="why">отчёты приходят сами — босс собирает всё в итог</span></div>
+  </div>
+  <div class="accent anim">Ни одной команды — обычный чат</div>
+  <div class="footer anim">Запуск</div>
+</section>
+
+<!-- 7. Правила хорошего заказа -->
+<section class="slide invert">
+  <h2 class="anim">Правила хорошего заказа</h2>
+  <div class="list anim">
+    <div class="row"><span class="what">Полное задание</span><span class="arrow">→</span><span class="why">помощник не видит вашу переписку: всё важное — в его задании</span></div>
+    <div class="row"><span class="what">Одно — одному</span><span class="arrow">→</span><span class="why">одна задача — один помощник, не сваливайте всё в кучу</span></div>
+    <div class="row"><span class="what">Не мешать</span><span class="arrow">→</span><span class="why">пока команда работает, не трогайте файлы проекта</span></div>
+    <div class="row"><span class="what">Терпение</span><span class="arrow">→</span><span class="why">отчёт придёт сам, дёргать босса каждые 10 секунд не нужно</span></div>
+  </div>
+  <div class="accent anim">Помощник знает только то, что ему сказали</div>
+  <div class="footer anim">Правила</div>
+</section>
+
+<!-- 8. Итог -->
+<section class="slide">
+  <h2 class="anim">Итог</h2>
+  <div class="list anim">
+    <div class="row"><span class="what">Босс</span><span class="arrow">→</span><span class="why">делит работу и отвечает за результат перед вами</span></div>
+    <div class="row"><span class="what">Помощники</span><span class="arrow">→</span><span class="why">делают отдельные куски параллельно и в фоне</span></div>
+    <div class="row"><span class="what">Правила</span><span class="arrow">→</span><span class="why">полное задание, не мешать, дождаться отчёта</span></div>
+  </div>
+  <div class="accent anim">Одна нейронка — целая команда</div>
+  <div class="footer anim">Финиш</div>
+</section>
+
+<div class="nav">
+  <button id="prev" aria-label="Назад">←</button>
+  <span class="counter"><span id="cur">1</span> / <span id="total">8</span></span>
+  <button id="next" aria-label="Вперёд">→</button>
+</div>
+
+<script>
+  const slides = document.querySelectorAll('.slide');
+  const progress = document.getElementById('progress');
+  let i = 0;
+  let animating = false;
+  document.getElementById('total').textContent = slides.length;
+
+  function updateProgress() {
+    progress.style.width = ((i + 1) / slides.length * 100) + '%';
+  }
+
+  function playStagger(slide) {
+    slide.querySelectorAll('.anim').forEach((el, k) => {
+      el.style.animation = 'none';
+      void el.offsetHeight; // перезапуск анимации
+      el.style.animation = '';
+      el.style.animationDelay = (0.12 + k * 0.1) + 's';
+    });
+  }
+
+  function show(n, dir) {
+    if (animating) return;
+    animating = true;
+    setTimeout(() => animating = false, 750);
+
+    const old = slides[i];
+    const next = slides[(n + slides.length) % slides.length];
+    const forward = dir !== undefined ? dir > 0 : n > i;
+
+    // мгновенно ставим входящий слайд на нужную сторону
+    next.classList.add('no-anim');
+    next.classList.toggle('from-left', !forward);
+    void next.offsetHeight; // фиксируем позицию без анимации
+    next.classList.remove('no-anim');
+    next.classList.remove('from-left'); // стартовая точка уже зафиксирована reflow
+
+    // вынос текущего слайда в противоположную сторону
+    old.classList.remove('active');
+    old.classList.toggle('from-left', forward);
+
+    // входящий слайд плавно доезжает до места
+    next.classList.add('active');
+    i = (n + slides.length) % slides.length;
+    document.getElementById('cur').textContent = i + 1;
+
+    playStagger(next);
+    updateProgress();
+    paintChrome(next);
+  }
+
+  // контрастное состояние навигации и счётчика на тёмных слайдах
+  function paintChrome(slide) {
+    const invertNow = slide.classList.contains('invert');
+    document.querySelector('.nav').style.borderColor = invertNow ? 'var(--white)' : 'var(--black)';
+    document.querySelectorAll('.nav button').forEach(b => {
+      b.style.borderColor = invertNow ? 'var(--white)' : 'var(--black)';
+      b.style.color = invertNow ? 'var(--white)' : 'var(--black)';
+    });
+    document.querySelector('.counter').style.color = invertNow ? 'var(--white)' : 'var(--black)';
+  }
+
+  document.getElementById('next').onclick = () => show(i + 1, 1);
+  document.getElementById('prev').onclick = () => show(i - 1, -1);
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') show(i + 1, 1);
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') show(i - 1, -1);
+    if (e.key === 'Home') show(0, -1);
+    if (e.key === 'End') show(slides.length - 1, 1);
+  });
+
+  // свайпы на тач-экранах
+  let touchX = null;
+  document.addEventListener('touchstart', e => touchX = e.touches[0].clientX);
+  document.addEventListener('touchend', e => {
+    if (touchX === null) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    if (Math.abs(dx) > 50) show(i + (dx < 0 ? 1 : -1), dx < 0 ? 1 : -1);
+    touchX = null;
+  });
+
+  playStagger(slides[0]);
+  updateProgress();
+  paintChrome(slides[0]);
+</script>
+
+</body>
+</html>
